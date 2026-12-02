@@ -1,0 +1,18 @@
+@"
+.env
+.env.*
+!.env.example
+
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+node_modules/
+dist/
+
+.vscode/
+.idea/
+*.log
+.DS_Store
+"@ | Set-Content .gitignore -Encoding UTF8

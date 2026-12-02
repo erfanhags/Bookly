@@ -1,0 +1,242 @@
+
+.bookly-auth {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(360px, 0.9fr) minmax(420px, 1.1fr);
+  background: #f7f8fc;
+  color: #172033;
+  font-family: "Sahel", Tahoma, sans-serif;
+}
+
+.bookly-auth-card {
+  width: min(100% - 48px, 460px);
+  margin: auto;
+  padding: 48px 0;
+}
+
+.bookly-auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: "Lalezar", Tahoma, sans-serif;
+  font-size: 30px;
+  color: #25265a;
+}
+
+.bookly-auth-logo {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  color: white;
+  background: linear-gradient(135deg, #635bff, #8b5cf6);
+}
+
+.bookly-auth-heading {
+  margin: 40px 0 24px;
+}
+
+.bookly-auth-eyebrow {
+  color: #7167e8;
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.bookly-auth-heading h1 {
+  margin: 12px 0 8px;
+  font-size: 30px;
+}
+
+.bookly-auth-heading p {
+  margin: 0;
+  color: #7c8498;
+  line-height: 2;
+  font-size: 13px;
+}
+
+.bookly-auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  background: #eceef5;
+  border-radius: 13px;
+}
+
+.bookly-auth-tabs button {
+  border: 0;
+  border-radius: 10px;
+  padding: 11px;
+  color: #777f92;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.bookly-auth-tabs button.active {
+  background: white;
+  color: #5148d8;
+  box-shadow: 0 2px 8px #1c245012;
+  font-weight: 900;
+}
+
+.bookly-role-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.bookly-role-picker button {
+  text-align: right;
+  padding: 13px;
+  border: 1px solid #e1e4ee;
+  border-radius: 12px;
+  background: white;
+  cursor: pointer;
+  font: inherit;
+}
+
+.bookly-role-picker button.selected {
+  border-color: #766cf0;
+  background: #f3f2ff;
+  box-shadow: 0 0 0 2px #766cf01c;
+}
+
+.bookly-role-picker strong,
+.bookly-role-picker small {
+  display: block;
+}
+
+.bookly-role-picker strong {
+  font-size: 12px;
+}
+
+.bookly-role-picker small {
+  margin-top: 7px;
+  color: #858ca0;
+  font-size: 10px;
+}
+
+.bookly-auth-form {
+  display: grid;
+  gap: 16px;
+  margin-top: 22px;
+}
+
+.bookly-auth-form label {
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.bookly-auth-form input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #e0e4ee;
+  border-radius: 11px;
+  padding: 13px 14px;
+  outline: none;
+  background: white;
+  color: #172033;
+  font: inherit;
+  font-size: 13px;
+}
+
+.bookly-auth-form input:focus {
+  border-color: #766cf0;
+  box-shadow: 0 0 0 3px #766cf01b;
+}
+
+.bookly-auth-submit {
+  border: 0;
+  border-radius: 11px;
+  padding: 14px;
+  margin-top: 4px;
+  background: linear-gradient(110deg, #5b55e7, #8870ed);
+  color: white;
+  font: inherit;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.bookly-auth-submit:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.bookly-auth-cancel {
+  border: 0;
+  background: transparent;
+  color: #777f92;
+  font: inherit;
+  cursor: pointer;
+}
+
+.bookly-auth-error {
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: #fff0f0;
+  color: #bd3030;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.bookly-auth-footnote {
+  margin-top: 24px;
+  text-align: center;
+  color: #969caf;
+  font-size: 10px;
+  line-height: 2;
+}
+
+.bookly-auth-visual {
+  display: flex;
+  align-items: flex-end;
+  min-height: 100vh;
+  padding: 56px;
+  box-sizing: border-box;
+  color: white;
+  background:
+    linear-gradient(145deg, #27285a99, #22234b88),
+    url("/images/salon-interior.jpg") center / cover,
+    #34346c;
+}
+
+.bookly-auth-visual-content {
+  max-width: 540px;
+  padding-bottom: 30px;
+}
+
+.bookly-auth-visual-content span {
+  font-size: 11px;
+  letter-spacing: 3px;
+  opacity: 0.8;
+}
+
+.bookly-auth-visual-content h2 {
+  font-family: "Lalezar", Tahoma, sans-serif;
+  font-size: clamp(30px, 4vw, 48px);
+  line-height: 1.7;
+  margin: 18px 0 10px;
+}
+
+.bookly-auth-visual-content p {
+  opacity: 0.85;
+}
+
+@media (max-width: 850px) {
+  .bookly-auth {
+    grid-template-columns: 1fr;
+  }
+
+  .bookly-auth-visual {
+    display: none;
+  }
+
+  .bookly-auth-card {
+    width: min(100% - 36px, 460px);
+  }
+}
