@@ -1,11 +1,13 @@
 
 import uuid
+from datetime import time, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.modules.auth.security import decode_access_token
@@ -15,22 +17,20 @@ from app.modules.memberships.models import BusinessMembership
 from app.modules.branches.models import Branch
 from app.modules.services.models import Service
 from app.modules.employees.models import Employee
-from datetime import time, datetime
-from sqlalchemy import func
-
 from app.modules.schedules.models import (
     BranchWorkingHours,
     EmployeeWorkingHours,
     TimeOff,
 )
 
+
 router = APIRouter(prefix="/business", tags=["Business"])
 security = HTTPBearer()
 
 
-# -------------------------
-# Authentication
-# -------------------------
+# =========================================================
+# AUTHENTICATION
+# =========================================================
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
@@ -40,23 +40,29 @@ def get_current_user(
         payload = decode_access_token(credentials.credentials)
         user_id = uuid.UUID(payload["sub"])
     except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token",
+        )
 
     user = db.get(User, user_id)
 
     if not user or not user.is_active:
-        raise HTTPException(status_code=401, detail="User not found or inactive")
+        raise HTTPException(
+            status_code=401,
+            detail="User not found or inactive",
+        )
 
     if user.role != "business_owner":
-        raise HTTPException(status_code=403, detail="Business owner access required")
+        raise HTTPException(
+            status_code=403,
+            detail="Business owner access required",
+        )
 
     return user
 
 
-def get_business(
-    db: Session,
-    user: User,
-):
+def get_business(db: Session, user: User):
     membership = (
         db.query(BusinessMembership)
         .filter(BusinessMembership.user_id == user.id)
@@ -64,12 +70,18 @@ def get_business(
     )
 
     if not membership:
-        raise HTTPException(status_code=404, detail="Business not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Business not found",
+        )
 
     business = db.get(Business, membership.business_id)
 
     if not business:
-        raise HTTPException(status_code=404, detail="Business not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Business not found",
+        )
 
     return business
 
@@ -78,14 +90,17 @@ def verify_business_resource(db, model, resource_id, business_id):
     resource = db.get(model, resource_id)
 
     if not resource or resource.business_id != business_id:
-        raise HTTPException(status_code=404, detail="Resource not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Resource not found",
+        )
 
     return resource
 
 
-# -------------------------
-# Schemas
-# -------------------------
+# =========================================================
+# SCHEMAS
+# =========================================================
 
 class BusinessUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=150)
@@ -97,10 +112,10 @@ class BusinessUpdate(BaseModel):
 
 class BranchCreate(BaseModel):
     name: str = Field(min_length=2, max_length=150)
-    slug: str = Field(min_length=2, max_length=180)
+    slug: str | None = Field(default=None, min_length=2, max_length=180)
     address: str
     city: str
-    country_code: str = Field(min_length=2, max_length=2)
+    country_code: str = Field(default="IR", min_length=2, max_length=2)
     latitude: float | None = None
     longitude: float | None = None
     timezone: str = "Asia/Tehran"
@@ -150,9 +165,30 @@ class EmployeeUpdate(BaseModel):
     is_active: bool | None = None
 
 
-# -------------------------
-# Business profile
-# -------------------------
+class BranchHoursCreate(BaseModel):
+    weekday: int = Field(ge=0, le=6)
+    start_time: time
+    end_time: time
+
+
+class EmployeeHoursCreate(BaseModel):
+    branch_id: uuid.UUID
+    weekday: int = Field(ge=0, le=6)
+    start_time: time
+    end_time: time
+
+
+class TimeOffCreate(BaseModel):
+    employee_id: uuid.UUID
+    branch_id: uuid.UUID | None = None
+    starts_at: datetime
+    ends_at: datetime
+    reason: str | None = None
+
+
+# =========================================================
+# BUSINESS PROFILE
+# =========================================================
 
 @router.get("/me")
 def business_profile(
@@ -183,18 +219,23 @@ def update_business_profile(
 ):
     business = get_business(db, user)
 
-    for key, value in data.model_dump(exclude_unset=True).items():
+    updates = data.model_dump(exclude_unset=True)
+
+    for key, value in updates.items():
         setattr(business, key, value)
 
     db.commit()
     db.refresh(business)
 
-    return {"message": "Business profile updated", "name": business.name}
+    return {
+        "message": "Business profile updated",
+        "name": business.name,
+    }
 
 
-# -------------------------
-# Branches
-# -------------------------
+# =========================================================
+# BRANCHES
+# =========================================================
 
 @router.get("/branches")
 def list_branches(
@@ -218,6 +259,9 @@ def list_branches(
             "address": item.address,
             "city": item.city,
             "country_code": item.country_code,
+            "latitude": float(item.latitude) if item.latitude is not None else None,
+            "longitude": float(item.longitude) if item.longitude is not None else None,
+            "timezone": item.timezone,
             "phone": item.phone,
             "is_active": item.is_active,
         }
@@ -233,9 +277,17 @@ def create_branch(
 ):
     business = get_business(db, user)
 
+    branch_data = data.model_dump()
+
+    slug = branch_data.pop("slug", None)
+
+    if not slug:
+        slug = f"branch-{uuid.uuid4().hex[:12]}"
+
     branch = Branch(
         business_id=business.id,
-        **data.model_dump(),
+        slug=slug,
+        **branch_data,
     )
 
     db.add(branch)
@@ -245,9 +297,16 @@ def create_branch(
         db.refresh(branch)
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Branch slug already exists")
+        raise HTTPException(
+            status_code=409,
+            detail="Branch slug already exists",
+        )
 
-    return {"id": str(branch.id), "message": "Branch created successfully"}
+    return {
+        "id": str(branch.id),
+        "slug": branch.slug,
+        "message": "Branch created successfully",
+    }
 
 
 @router.patch("/branches/{branch_id}")
@@ -258,18 +317,35 @@ def update_branch(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    branch = verify_business_resource(db, Branch, branch_id, business.id)
 
-    for key, value in data.model_dump(exclude_unset=True).items():
+    branch = verify_business_resource(
+        db,
+        Branch,
+        branch_id,
+        business.id,
+    )
+
+    updates = data.model_dump(exclude_unset=True)
+
+    if updates.get("slug") is None:
+        updates.pop("slug", None)
+
+    for key, value in updates.items():
         setattr(branch, key, value)
 
     try:
         db.commit()
+        db.refresh(branch)
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Branch slug already exists")
+        raise HTTPException(
+            status_code=409,
+            detail="Branch slug already exists",
+        )
 
-    return {"message": "Branch updated successfully"}
+    return {
+        "message": "Branch updated successfully",
+    }
 
 
 @router.delete("/branches/{branch_id}")
@@ -279,17 +355,25 @@ def deactivate_branch(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    branch = verify_business_resource(db, Branch, branch_id, business.id)
+
+    branch = verify_business_resource(
+        db,
+        Branch,
+        branch_id,
+        business.id,
+    )
 
     branch.is_active = False
     db.commit()
 
-    return {"message": "Branch deactivated successfully"}
+    return {
+        "message": "Branch deactivated successfully",
+    }
 
 
-# -------------------------
-# Services
-# -------------------------
+# =========================================================
+# SERVICES
+# =========================================================
 
 @router.get("/services")
 def list_services(
@@ -336,7 +420,10 @@ def create_service(
     db.commit()
     db.refresh(service)
 
-    return {"id": str(service.id), "message": "Service created successfully"}
+    return {
+        "id": str(service.id),
+        "message": "Service created successfully",
+    }
 
 
 @router.patch("/services/{service_id}")
@@ -347,14 +434,25 @@ def update_service(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    service = verify_business_resource(db, Service, service_id, business.id)
 
-    for key, value in data.model_dump(exclude_unset=True).items():
+    service = verify_business_resource(
+        db,
+        Service,
+        service_id,
+        business.id,
+    )
+
+    updates = data.model_dump(exclude_unset=True)
+
+    for key, value in updates.items():
         setattr(service, key, value)
 
     db.commit()
+    db.refresh(service)
 
-    return {"message": "Service updated successfully"}
+    return {
+        "message": "Service updated successfully",
+    }
 
 
 @router.delete("/services/{service_id}")
@@ -364,17 +462,25 @@ def deactivate_service(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    service = verify_business_resource(db, Service, service_id, business.id)
+
+    service = verify_business_resource(
+        db,
+        Service,
+        service_id,
+        business.id,
+    )
 
     service.is_active = False
     db.commit()
 
-    return {"message": "Service deactivated successfully"}
+    return {
+        "message": "Service deactivated successfully",
+    }
 
 
-# -------------------------
-# Employees
-# -------------------------
+# =========================================================
+# EMPLOYEES
+# =========================================================
 
 @router.get("/employees")
 def list_employees(
@@ -419,7 +525,10 @@ def create_employee(
     db.commit()
     db.refresh(employee)
 
-    return {"id": str(employee.id), "message": "Employee created successfully"}
+    return {
+        "id": str(employee.id),
+        "message": "Employee created successfully",
+    }
 
 
 @router.patch("/employees/{employee_id}")
@@ -430,14 +539,25 @@ def update_employee(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    employee = verify_business_resource(db, Employee, employee_id, business.id)
 
-    for key, value in data.model_dump(exclude_unset=True).items():
+    employee = verify_business_resource(
+        db,
+        Employee,
+        employee_id,
+        business.id,
+    )
+
+    updates = data.model_dump(exclude_unset=True)
+
+    for key, value in updates.items():
         setattr(employee, key, value)
 
     db.commit()
+    db.refresh(employee)
 
-    return {"message": "Employee updated successfully"}
+    return {
+        "message": "Employee updated successfully",
+    }
 
 
 @router.delete("/employees/{employee_id}")
@@ -447,43 +567,25 @@ def deactivate_employee(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    employee = verify_business_resource(db, Employee, employee_id, business.id)
+
+    employee = verify_business_resource(
+        db,
+        Employee,
+        employee_id,
+        business.id,
+    )
 
     employee.is_active = False
     db.commit()
 
-    return {"message": "Employee deactivated successfully"}
+    return {
+        "message": "Employee deactivated successfully",
+    }
 
 
-
-# ==========================================
-# WORKING HOURS SCHEMAS
-# ==========================================
-
-class BranchHoursCreate(BaseModel):
-    weekday: int = Field(ge=0, le=6)
-    start_time: time
-    end_time: time
-
-
-class EmployeeHoursCreate(BaseModel):
-    branch_id: uuid.UUID
-    weekday: int = Field(ge=0, le=6)
-    start_time: time
-    end_time: time
-
-
-class TimeOffCreate(BaseModel):
-    employee_id: uuid.UUID
-    branch_id: uuid.UUID | None = None
-    starts_at: datetime
-    ends_at: datetime
-    reason: str | None = None
-
-
-# ==========================================
+# =========================================================
 # DASHBOARD SUMMARY
-# ==========================================
+# =========================================================
 
 @router.get("/dashboard/summary")
 def dashboard_summary(
@@ -492,20 +594,35 @@ def dashboard_summary(
 ):
     business = get_business(db, user)
 
-    branches_count = db.query(func.count(Branch.id)).filter(
-        Branch.business_id == business.id,
-        Branch.is_active.is_(True),
-    ).scalar() or 0
+    branches_count = (
+        db.query(func.count(Branch.id))
+        .filter(
+            Branch.business_id == business.id,
+            Branch.is_active.is_(True),
+        )
+        .scalar()
+        or 0
+    )
 
-    services_count = db.query(func.count(Service.id)).filter(
-        Service.business_id == business.id,
-        Service.is_active.is_(True),
-    ).scalar() or 0
+    services_count = (
+        db.query(func.count(Service.id))
+        .filter(
+            Service.business_id == business.id,
+            Service.is_active.is_(True),
+        )
+        .scalar()
+        or 0
+    )
 
-    employees_count = db.query(func.count(Employee.id)).filter(
-        Employee.business_id == business.id,
-        Employee.is_active.is_(True),
-    ).scalar() or 0
+    employees_count = (
+        db.query(func.count(Employee.id))
+        .filter(
+            Employee.business_id == business.id,
+            Employee.is_active.is_(True),
+        )
+        .scalar()
+        or 0
+    )
 
     return {
         "business": {
@@ -521,9 +638,9 @@ def dashboard_summary(
     }
 
 
-# ==========================================
+# =========================================================
 # BRANCH WORKING HOURS
-# ==========================================
+# =========================================================
 
 @router.get("/branches/{branch_id}/working-hours")
 def get_branch_hours(
@@ -532,7 +649,13 @@ def get_branch_hours(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    verify_business_resource(db, Branch, branch_id, business.id)
+
+    verify_business_resource(
+        db,
+        Branch,
+        branch_id,
+        business.id,
+    )
 
     hours = (
         db.query(BranchWorkingHours)
@@ -560,7 +683,13 @@ def create_branch_hours(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    verify_business_resource(db, Branch, branch_id, business.id)
+
+    verify_business_resource(
+        db,
+        Branch,
+        branch_id,
+        business.id,
+    )
 
     if data.end_time <= data.start_time:
         raise HTTPException(
@@ -578,9 +707,12 @@ def create_branch_hours(
     try:
         db.commit()
         db.refresh(hours)
-    except Exception:
+    except IntegrityError:
         db.rollback()
-        raise
+        raise HTTPException(
+            status_code=409,
+            detail="Working hours conflict or duplicate weekday",
+        )
 
     return {
         "id": str(hours.id),
@@ -596,25 +728,40 @@ def delete_branch_hours(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    verify_business_resource(db, Branch, branch_id, business.id)
 
-    hours = db.query(BranchWorkingHours).filter(
-        BranchWorkingHours.id == hours_id,
-        BranchWorkingHours.branch_id == branch_id,
-    ).first()
+    verify_business_resource(
+        db,
+        Branch,
+        branch_id,
+        business.id,
+    )
+
+    hours = (
+        db.query(BranchWorkingHours)
+        .filter(
+            BranchWorkingHours.id == hours_id,
+            BranchWorkingHours.branch_id == branch_id,
+        )
+        .first()
+    )
 
     if not hours:
-        raise HTTPException(status_code=404, detail="Working hours not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Working hours not found",
+        )
 
     db.delete(hours)
     db.commit()
 
-    return {"message": "Working hours deleted"}
+    return {
+        "message": "Working hours deleted",
+    }
 
 
-# ==========================================
+# =========================================================
 # EMPLOYEE WORKING HOURS
-# ==========================================
+# =========================================================
 
 @router.get("/employees/{employee_id}/working-hours")
 def get_employee_hours(
@@ -623,7 +770,13 @@ def get_employee_hours(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    verify_business_resource(db, Employee, employee_id, business.id)
+
+    verify_business_resource(
+        db,
+        Employee,
+        employee_id,
+        business.id,
+    )
 
     hours = (
         db.query(EmployeeWorkingHours)
@@ -656,8 +809,19 @@ def create_employee_hours(
 ):
     business = get_business(db, user)
 
-    verify_business_resource(db, Employee, employee_id, business.id)
-    verify_business_resource(db, Branch, data.branch_id, business.id)
+    verify_business_resource(
+        db,
+        Employee,
+        employee_id,
+        business.id,
+    )
+
+    verify_business_resource(
+        db,
+        Branch,
+        data.branch_id,
+        business.id,
+    )
 
     if data.end_time <= data.start_time:
         raise HTTPException(
@@ -671,8 +835,16 @@ def create_employee_hours(
     )
 
     db.add(hours)
-    db.commit()
-    db.refresh(hours)
+
+    try:
+        db.commit()
+        db.refresh(hours)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Employee working hours conflict or duplicate",
+        )
 
     return {
         "id": str(hours.id),
@@ -688,25 +860,40 @@ def delete_employee_hours(
     user: User = Depends(get_current_user),
 ):
     business = get_business(db, user)
-    verify_business_resource(db, Employee, employee_id, business.id)
 
-    hours = db.query(EmployeeWorkingHours).filter(
-        EmployeeWorkingHours.id == hours_id,
-        EmployeeWorkingHours.employee_id == employee_id,
-    ).first()
+    verify_business_resource(
+        db,
+        Employee,
+        employee_id,
+        business.id,
+    )
+
+    hours = (
+        db.query(EmployeeWorkingHours)
+        .filter(
+            EmployeeWorkingHours.id == hours_id,
+            EmployeeWorkingHours.employee_id == employee_id,
+        )
+        .first()
+    )
 
     if not hours:
-        raise HTTPException(status_code=404, detail="Working hours not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Employee working hours not found",
+        )
 
     db.delete(hours)
     db.commit()
 
-    return {"message": "Employee working hours deleted"}
+    return {
+        "message": "Employee working hours deleted",
+    }
 
 
-# ==========================================
+# =========================================================
 # EMPLOYEE TIME OFF
-# ==========================================
+# =========================================================
 
 @router.get("/time-off")
 def list_time_off(
@@ -745,12 +932,18 @@ def create_time_off(
     business = get_business(db, user)
 
     verify_business_resource(
-        db, Employee, data.employee_id, business.id
+        db,
+        Employee,
+        data.employee_id,
+        business.id,
     )
 
     if data.branch_id:
         verify_business_resource(
-            db, Branch, data.branch_id, business.id
+            db,
+            Branch,
+            data.branch_id,
+            business.id,
         )
 
     if data.ends_at <= data.starts_at:
@@ -790,9 +983,14 @@ def delete_time_off(
     )
 
     if not record:
-        raise HTTPException(status_code=404, detail="Time off not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Time off not found",
+        )
 
     db.delete(record)
     db.commit()
 
-    return {"message": "Time off deleted successfully"}
+    return {
+        "message": "Time off deleted successfully",
+    }
