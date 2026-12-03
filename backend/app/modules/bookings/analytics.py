@@ -1,5 +1,7 @@
-﻿from datetime import date, datetime, time, timedelta, timezone
+﻿
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -15,11 +17,7 @@ from app.modules.bookings.models import Booking, BookingItem
 from app.modules.services.models import Service
 
 
-router = APIRouter(
-    prefix="/business/dashboard",
-    tags=["Business Analytics"],
-)
-
+router = APIRouter(prefix="/business/dashboard", tags=["Business Analytics"])
 bearer = HTTPBearer()
 
 
@@ -31,23 +29,17 @@ def get_authenticated_user(
         payload = decode_access_token(credentials.credentials)
         user_id = UUID(str(payload.get("sub")))
     except Exception:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or expired access token",
-        )
+        raise HTTPException(status_code=401, detail="Invalid access token")
 
     user = db.get(User, user_id)
 
     if not user or not user.is_active:
-        raise HTTPException(
-            status_code=401,
-            detail="User is not active",
-        )
+        raise HTTPException(status_code=401, detail="Inactive user")
 
     return user
 
 
-def get_business_id(db: Session, user: User) -> UUID:
+def get_business_id(db: Session, user: User):
     membership = db.scalar(
         select(BusinessMembership).where(
             BusinessMembership.user_id == user.id
@@ -55,50 +47,43 @@ def get_business_id(db: Session, user: User) -> UUID:
     )
 
     if not membership:
-        raise HTTPException(
-            status_code=403,
-            detail="Business access required",
-        )
+        raise HTTPException(status_code=403, detail="Business access required")
 
     return membership.business_id
 
 
-def get_date_range(
-    from_date: date | None,
-    to_date: date | None,
-):
-    today = datetime.now(timezone.utc).date()
+def get_business_timezone(db: Session, business_id: UUID):
+    branch = db.scalar(
+        select(Branch).where(Branch.business_id == business_id)
+    )
+
+    name = getattr(branch, "timezone", None) or "Asia/Tehran"
+
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo("Asia/Tehran")
+
+
+def get_date_range(from_date, to_date, tz):
+    today = datetime.now(tz).date()
 
     end_date = to_date or today
-    start_date = from_date or (end_date - timedelta(days=29))
+    start_date = from_date or end_date - timedelta(days=29)
 
     if start_date > end_date:
-        raise HTTPException(
-            status_code=422,
-            detail="from_date cannot be after to_date",
-        )
+        raise HTTPException(status_code=422, detail="Invalid date range")
 
     if (end_date - start_date).days > 366:
-        raise HTTPException(
-            status_code=422,
-            detail="Date range cannot exceed 366 days",
-        )
+        raise HTTPException(status_code=422, detail="Date range too large")
 
-    start_at = datetime.combine(
-        start_date,
-        time.min,
-        tzinfo=timezone.utc,
-    )
-    end_at = datetime.combine(
-        end_date + timedelta(days=1),
-        time.min,
-        tzinfo=timezone.utc,
-    )
+    start_at = datetime.combine(start_date, time.min, tzinfo=tz)
+    end_at = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=tz)
 
-    return start_date, end_date, start_at, end_at
+    return start_date, end_date, start_at.astimezone(timezone.utc), end_at.astimezone(timezone.utc)
 
 
-def business_booking_query(business_id: UUID):
+def business_booking_query(business_id):
     return (
         select(Booking.id)
         .join(Branch, Branch.id == Booking.branch_id)
@@ -114,29 +99,16 @@ def get_business_analytics(
     user: User = Depends(get_authenticated_user),
 ):
     business_id = get_business_id(db, user)
+    tz = get_business_timezone(db, business_id)
 
     start_date, end_date, start_at, end_at = get_date_range(
-        from_date,
-        to_date,
+        from_date, to_date, tz
     )
 
     booking_ids = business_booking_query(business_id).subquery()
 
-    period_items = (
-        select(BookingItem)
-        .join(Booking, Booking.id == BookingItem.booking_id)
-        .where(
-            Booking.id.in_(select(booking_ids.c.id)),
-            BookingItem.starts_at >= start_at,
-            BookingItem.starts_at < end_at,
-        )
-    )
-
     status_rows = db.execute(
-        select(
-            Booking.status,
-            func.count(distinct(Booking.id)),
-        )
+        select(Booking.status, func.count(distinct(Booking.id)))
         .join(BookingItem, BookingItem.booking_id == Booking.id)
         .where(
             Booking.id.in_(select(booking_ids.c.id)),
@@ -146,7 +118,7 @@ def get_business_analytics(
         .group_by(Booking.status)
     ).all()
 
-    status_counts = {
+    statuses = {
         "pending": 0,
         "confirmed": 0,
         "cancelled": 0,
@@ -155,14 +127,10 @@ def get_business_analytics(
     }
 
     for status, count in status_rows:
-        status_counts[status] = count
-
-    total_bookings = sum(status_counts.values())
+        statuses[status] = int(count)
 
     paid_revenue = db.scalar(
-        select(
-            func.coalesce(func.sum(BookingItem.price_amount), 0)
-        )
+        select(func.coalesce(func.sum(BookingItem.price_amount), 0))
         .join(Booking, Booking.id == BookingItem.booking_id)
         .where(
             Booking.id.in_(select(booking_ids.c.id)),
@@ -184,12 +152,9 @@ def get_business_analytics(
     )
 
     now = datetime.now(timezone.utc)
-    today_start = datetime.combine(
-        now.date(),
-        time.min,
-        tzinfo=timezone.utc,
-    )
-    tomorrow_start = today_start + timedelta(days=1)
+    local_now = now.astimezone(tz)
+    today_start = datetime.combine(local_now.date(), time.min, tzinfo=tz).astimezone(timezone.utc)
+    tomorrow_start = datetime.combine(local_now.date() + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc)
 
     today_bookings = db.scalar(
         select(func.count(distinct(Booking.id)))
@@ -212,9 +177,9 @@ def get_business_analytics(
         )
     )
 
-    daily_revenue_rows = db.execute(
+    daily_rows = db.execute(
         select(
-            func.date(BookingItem.starts_at).label("booking_day"),
+            func.date(BookingItem.starts_at),
             func.coalesce(func.sum(BookingItem.price_amount), 0),
         )
         .join(Booking, Booking.id == BookingItem.booking_id)
@@ -229,14 +194,11 @@ def get_business_analytics(
     ).all()
 
     daily_revenue = [
-        {
-            "date": str(day),
-            "amount": int(amount),
-        }
-        for day, amount in daily_revenue_rows
+        {"date": str(day), "amount": int(amount)}
+        for day, amount in daily_rows
     ]
 
-    popular_service_rows = db.execute(
+    popular_rows = db.execute(
         select(
             Service.id,
             Service.name,
@@ -263,24 +225,24 @@ def get_business_analytics(
             "booking_count": int(count),
             "booking_value": int(amount),
         }
-        for service_id, name, count, amount in popular_service_rows
+        for service_id, name, count, amount in popular_rows
     ]
 
     return {
         "period": {
             "from": start_date.isoformat(),
             "to": end_date.isoformat(),
-            "timezone": "UTC",
+            "timezone": str(tz),
         },
         "overview": {
-            "total_bookings": int(total_bookings),
+            "total_bookings": sum(statuses.values()),
             "today_bookings": int(today_bookings or 0),
             "upcoming_bookings": int(upcoming_bookings or 0),
             "paid_bookings": int(paid_bookings or 0),
             "paid_revenue": int(paid_revenue or 0),
             "currency": "IRR",
         },
-        "booking_statuses": status_counts,
+        "booking_statuses": statuses,
         "daily_revenue": daily_revenue,
         "popular_services": popular_services,
     }
@@ -320,7 +282,7 @@ def get_upcoming_bookings(
             "service_name": service.name,
             "starts_at": item.starts_at.isoformat(),
             "ends_at": item.ends_at.isoformat(),
-            "amount": item.price_amount,
+            "amount": int(item.price_amount),
             "currency": item.currency,
         }
         for booking, item, service, branch in rows

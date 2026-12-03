@@ -1,3 +1,4 @@
+from app.modules.public.routes import router as public_router
 
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import text
@@ -72,3 +73,20 @@ def database_health():
             status_code=503,
             detail="Database connection failed"
         )
+
+from app.modules.payments.models import Payment
+
+from app.modules.payments.routes import router as payments_router
+
+app.include_router(payments_router, prefix='/api')
+
+from app.modules.notifications.routes import router as notifications_router
+
+app.include_router(notifications_router, prefix='/api')
+
+from app.modules.reviews.routes import router as reviews_router
+app.include_router(reviews_router, prefix='/api')
+
+
+
+app.include_router(public_router)

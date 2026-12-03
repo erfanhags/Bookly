@@ -1,0 +1,136 @@
+﻿.standalone-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: #f7f8fc;
+  color: #24253b;
+  font-family: inherit;
+}
+
+.standalone-header {
+  height: 76px;
+  padding: 0 7%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #fff;
+  border-bottom: 1px solid #ececf2;
+}
+
+.standalone-logo {
+  color: #6655df;
+  font-size: 27px;
+  font-weight: 900;
+  text-decoration: none;
+}
+
+.standalone-home {
+  color: #6655df;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.standalone-content {
+  width: min(900px, 90%);
+  margin: 65px auto;
+  flex: 1;
+}
+
+.standalone-heading {
+  text-align: center;
+  margin-bottom: 38px;
+}
+
+.standalone-label {
+  display: inline-block;
+  color: #6655df;
+  background: #eeebff;
+  padding: 7px 17px;
+  border-radius: 30px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+.standalone-heading h1 {
+  font-size: clamp(30px, 5vw, 42px);
+  margin: 20px 0 12px;
+  font-weight: 900;
+}
+
+.standalone-heading p {
+  color: #77798d;
+  font-size: 15px;
+  line-height: 2;
+}
+
+.standalone-card {
+  background: #fff;
+  border: 1px solid #ededf3;
+  border-radius: 20px;
+  padding: 35px;
+  box-shadow: 0 12px 40px rgba(30, 30, 70, 0.045);
+}
+
+.standalone-card h2 {
+  font-size: 21px;
+  margin: 0 0 20px;
+}
+
+.standalone-card p {
+  color: #66697e;
+  line-height: 2.2;
+  font-size: 15px;
+  margin: 12px 0;
+}
+
+.standalone-card details {
+  padding: 19px 0;
+  border-bottom: 1px solid #eeeef3;
+}
+
+.standalone-card details:last-child {
+  border-bottom: none;
+}
+
+.standalone-card summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.contact-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 17px 0;
+  border-bottom: 1px solid #eeeef3;
+  color: #66697e;
+}
+
+.contact-item strong {
+  color: #292a40;
+}
+
+.standalone-footer {
+  padding: 25px;
+  text-align: center;
+  background: #fff;
+  border-top: 1px solid #ececf2;
+  color: #85869a;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .standalone-header {
+    padding: 0 5%;
+  }
+
+  .standalone-content {
+    margin: 40px auto;
+  }
+
+  .standalone-card {
+    padding: 23px;
+  }
+}

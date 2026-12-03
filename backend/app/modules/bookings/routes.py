@@ -1,9 +1,9 @@
 
-from datetime import date, datetime
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -17,25 +17,24 @@ router = APIRouter(
 
 
 class AvailabilitySlot(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     employee_id: UUID
     employee_name: str
-    starts_at: datetime
-    ends_at: datetime
+    starts_at: str
+    ends_at: str
     duration_minutes: int
     price_amount: int
     currency: str
 
 
-@router.get(
-    "/availability",
-    response_model=list[AvailabilitySlot],
-)
-def check_availability(
+@router.get("/availability", response_model=list[AvailabilitySlot])
+def available_slots(
     branch_id: UUID,
     service_id: UUID,
-    target_date: date = Query(..., alias="date"),
+    target_date: date,
     employee_id: UUID | None = None,
-    step_minutes: int = Query(default=15, ge=5, le=60),
+    step_minutes: int = Query(default=15, ge=5, le=120),
     db: Session = Depends(get_db),
 ):
     try:
@@ -47,14 +46,15 @@ def check_availability(
             employee_id=employee_id,
             step_minutes=step_minutes,
         )
+
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
             detail=str(exc),
-        ) from exc
-    except Exception as exc:
-        # Log the exception in the application logger in production.
+        )
+
+    except Exception:
         raise HTTPException(
             status_code=500,
-            detail="Could not calculate availability",
-        ) from exc
+            detail="Could not retrieve available booking slots",
+        )

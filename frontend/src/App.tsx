@@ -26,11 +26,15 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import AuthPage from "./components/AuthPage";
-import BusinessDashboard from "./components/BusinessDashboard";
+import CustomerExperience from "./pages/CustomerExperience";
+import BusinessPanel from "./pages/BusinessPanel";
 import type { AuthUser } from "./services/auth";
-
+import FooterPages from "./pages/FooterPages";
 type Page =
   | "home"
+  | "contact"
+  | "faq"
+  | "rules"
   | "customer"
   | "business-login"
   | "business-signup"
@@ -117,7 +121,15 @@ const places: Place[] = [
 ];
 
 function App() {
-  const [page, setPage] = useState<Page>("home");
+  const getInitialPage = (): Page => {
+    const path = window.location.pathname;
+    if (path === "/contact") return "contact";
+    if (path === "/faq") return "faq";
+    if (path === "/rules") return "rules";
+    return "home";
+  };
+
+  const [page, setPage] = useState<Page>(getInitialPage);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [category, setCategory] = useState<Category>("همه");
   const [search, setSearch] = useState("");
@@ -131,11 +143,38 @@ function App() {
   };
 
   const go = (next: Page) => {
+    const paths: Partial<Record<Page, string>> = {
+      home: "/",
+      contact: "/contact",
+      faq: "/faq",
+      rules: "/rules",
+    };
+
+    const nextPath = paths[next] ?? "/";
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, "", nextPath);
+    }
+
     setPage(next);
     setMobileMenu(false);
     setSelectedPlace(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+  useEffect(() => {
+    const handlePopState = () => {
+      const path = window.location.pathname;
+
+      if (path === "/contact") setPage("contact");
+      else if (path === "/faq") setPage("faq");
+      else if (path === "/rules") setPage("rules");
+      else setPage("home");
+
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -302,9 +341,17 @@ function App() {
 
         <div>
           <b>پشتیبانی</b>
-          <a href="#contact">تماس با ما</a>
-          <a href="#faq">سؤالات متداول</a>
-          <a href="#rules">قوانین و حریم خصوصی</a>
+          <a href="/contact" onClick={(e) => { e.preventDefault(); go("contact"); }}>
+  تماس با ما
+</a>
+
+<a href="/faq" onClick={(e) => { e.preventDefault(); go("faq"); }}>
+  سؤالات متداول
+</a>
+
+<a href="/rules" onClick={(e) => { e.preventDefault(); go("rules"); }}>
+  قوانین و حریم خصوصی
+</a>
         </div>
 
         <div className="footer-callout">
@@ -706,226 +753,6 @@ function App() {
     </>
   );
 
-  const Customer = () => (
-    <>
-      <Header />
-
-      <main className="directory-page">
-        <section className="directory-hero">
-          <div className="section-wrap">
-            <span className="eyebrow light-eyebrow">
-              کشف کن، مقایسه کن، رزرو کن
-            </span>
-
-            <h1>
-              دنبال چه خدمتی <em>هستی؟</em>
-            </h1>
-
-            <p>
-              گزینه‌های مناسب رو پیدا کن و بدون تماس تلفنی نوبت بگیر.
-            </p>
-
-            <div className="search-panel">
-              <div className="search-input">
-                <Search />
-
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="نام کسب‌وکار یا خدمت موردنظر..."
-                />
-              </div>
-
-              <div className="search-location">
-                <MapPin />
-
-                <input
-                  value={location}
-                  onChange={(event) => setLocation(event.target.value)}
-                  aria-label="شهر"
-                />
-              </div>
-
-              <button
-                className="btn btn-primary"
-                onClick={() =>
-                  notify("نتایج جست‌وجوی نمونه نمایش داده شدند.")
-                }
-              >
-                جست‌وجو
-                <ArrowLeft size={17} />
-              </button>
-            </div>
-
-            <div className="search-hint">
-              <MapPinned size={15} />
-              در حال نمایش کسب‌وکارهای نمونه در {location}
-            </div>
-          </div>
-        </section>
-
-        <section className="section-wrap directory-content">
-          <div className="directory-title">
-            <div>
-              <span className="eyebrow">انتخاب با توست</span>
-              <h2>کسب‌وکارهای پیشنهادی</h2>
-            </div>
-
-            <button
-              className="filter-btn"
-              onClick={() =>
-                notify("فیلترهای پیشرفته در مرحله بعد اضافه می‌شوند.")
-              }
-            >
-              <SlidersHorizontal size={17} />
-              فیلترها
-            </button>
-          </div>
-
-          <div className="category-pills">
-            {categories.map((item) => (
-              <button
-                key={item}
-                className={category === item ? "active" : ""}
-                onClick={() => setCategory(item)}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
-
-          <div className="place-grid">
-            {filteredPlaces.map((place) => (
-              <article
-                className="place-card"
-                key={place.id}
-                onClick={() => setSelectedPlace(place.id)}
-              >
-                <div className="place-image">
-                  <img src={place.image} alt={place.name} />
-
-                  <span className="place-tag">{place.tag}</span>
-
-                  <button
-                    className="favorite-btn"
-                    aria-label="افزودن به علاقه‌مندی‌ها"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      notify("برای ذخیره کسب‌وکار ابتدا وارد حساب شو.");
-                    }}
-                  >
-                    <Heart size={18} />
-                  </button>
-                </div>
-
-                <div className="place-info">
-                  <div className="place-title">
-                    <h3>{place.name}</h3>
-
-                    <span>
-                      <Star size={14} fill="currentColor" />
-                      {place.rating}
-                      <small>({place.reviews})</small>
-                    </span>
-                  </div>
-
-                  <p>
-                    <MapPin size={14} />
-                    {place.area}
-                  </p>
-
-                  <div className="place-bottom">
-                    <span>{place.price}</span>
-
-                    <button
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setSelectedPlace(place.id);
-                      }}
-                    >
-                      مشاهده و رزرو
-                      <ArrowLeft size={15} />
-                    </button>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-
-          {filteredPlaces.length === 0 && (
-            <div className="empty-state">
-              <Search size={30} />
-              <b>موردی پیدا نشد</b>
-              <span>
-                عبارت جست‌وجو یا دسته‌بندی را تغییر بده.
-              </span>
-            </div>
-          )}
-        </section>
-      </main>
-
-      <Footer />
-
-      {selectedPlace !== null && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setSelectedPlace(null)}
-        >
-          <div
-            className="place-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <button
-              className="modal-close"
-              onClick={() => setSelectedPlace(null)}
-              aria-label="بستن"
-            >
-              <X />
-            </button>
-
-            <div className="modal-photo">
-              <img
-                src={places.find((p) => p.id === selectedPlace)?.image}
-                alt=""
-              />
-            </div>
-
-            <span className="eyebrow">صفحه کسب‌وکار</span>
-
-            <h2>
-              {places.find((p) => p.id === selectedPlace)?.name}
-            </h2>
-
-            <p>
-              برای مشاهده زمان‌های آزاد و ثبت نوبت،
-              ابتدا وارد حساب کاربری شو.
-            </p>
-
-            <button
-              className="btn btn-primary btn-full"
-              onClick={() => {
-                setSelectedPlace(null);
-                go("customer-login");
-              }}
-            >
-              ورود و ادامه رزرو
-              <ArrowLeft size={17} />
-            </button>
-
-            <button
-              className="sub-link"
-              onClick={() => {
-                setSelectedPlace(null);
-                go("customer-signup");
-              }}
-            >
-              حساب نداری؟ ثبت‌نام کن
-            </button>
-          </div>
-        </div>
-      )}
-    </>
-  );
 
   const authPages: Page[] = [
     "business-login",
@@ -947,10 +774,18 @@ const handleAuthSuccess = (user: AuthUser) => {
 
   return (
     <>
-      {page === "home" && <Home />}
+      {page === "home" && (
+        <>
+          <Home />
+        </>
+      )}
+      {page === "contact" && <FooterPages page="contact" />}
+      {page === "faq" && <FooterPages page="faq" />}
+      {page === "rules" && <FooterPages page="rules" />}
 
-      {page === "customer" && <Customer />}
-
+      {page === "customer" && <CustomerExperience />}
+      
+      
       {authPages.includes(page) && (
         <AuthPage
           kind={
@@ -966,14 +801,7 @@ const handleAuthSuccess = (user: AuthUser) => {
         />
       )}
 
-      {page === "business-dashboard" && (
-        <BusinessDashboard
-          onLogout={() => {
-            localStorage.removeItem("bookly_access_token");
-            window.location.reload();
-          }}
-        />
-      )}
+      {page === "business-dashboard" && <BusinessPanel />}
 
       {page === "business-setup" && (
   <BusinessSetup
@@ -996,4 +824,11 @@ const handleAuthSuccess = (user: AuthUser) => {
 }
 
 export default App;
+
+
+
+
+
+
+
 
