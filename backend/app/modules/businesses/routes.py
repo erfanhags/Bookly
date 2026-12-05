@@ -1,11 +1,13 @@
 
 import uuid
+from collections import defaultdict
 from datetime import time, datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field
-from sqlalchemy import func
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,7 +18,9 @@ from app.modules.businesses.models import Business
 from app.modules.memberships.models import BusinessMembership
 from app.modules.branches.models import Branch
 from app.modules.services.models import Service
+from app.modules.employees.branches import EmployeeBranch
 from app.modules.employees.models import Employee
+from app.modules.services.assignments import BranchService, EmployeeService
 from app.modules.schedules.models import (
     BranchWorkingHours,
     EmployeeWorkingHours,
@@ -102,66 +106,108 @@ def verify_business_resource(db, model, resource_id, business_id):
 # SCHEMAS
 # =========================================================
 
+def validate_timezone_name(value: str | None) -> str | None:
+    if value is None:
+        return value
+
+    try:
+        ZoneInfo(value)
+    except Exception:
+        raise ValueError(
+            "Unknown timezone. Use an IANA name such as Asia/Tehran"
+        )
+
+    return value
+
+
+def clean_updates(data: BaseModel, non_nullable: set[str]) -> dict:
+    """
+    PATCH helper: only fields the client actually sent, and an explicit
+    `null` is rejected for columns that are NOT NULL (it would otherwise
+    fail inside the database and surface as a 500).
+    """
+    updates = data.model_dump(exclude_unset=True)
+
+    for key in non_nullable:
+        if key in updates and updates[key] is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{key} cannot be null",
+            )
+
+    return updates
+
+
 class BusinessUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=150)
     description: str | None = None
-    contact_email: str | None = None
-    contact_phone: str | None = None
-    website: str | None = None
+    contact_email: str | None = Field(default=None, max_length=255)
+    contact_phone: str | None = Field(default=None, max_length=20)
+    website: str | None = Field(default=None, max_length=255)
 
 
 class BranchCreate(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     slug: str | None = Field(default=None, min_length=2, max_length=180)
-    address: str
-    city: str
+    address: str = Field(min_length=1)
+    city: str = Field(min_length=1, max_length=100)
     country_code: str = Field(default="IR", min_length=2, max_length=2)
-    latitude: float | None = None
-    longitude: float | None = None
-    timezone: str = "Asia/Tehran"
-    phone: str | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    timezone: str = Field(default="Asia/Tehran", max_length=64)
+    phone: str | None = Field(default=None, max_length=20)
+
+    @field_validator("timezone")
+    @classmethod
+    def check_timezone(cls, value):
+        return validate_timezone_name(value)
 
 
 class BranchUpdate(BaseModel):
-    name: str | None = None
-    slug: str | None = None
-    address: str | None = None
-    city: str | None = None
-    country_code: str | None = None
-    latitude: float | None = None
-    longitude: float | None = None
-    timezone: str | None = None
-    phone: str | None = None
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    slug: str | None = Field(default=None, min_length=2, max_length=180)
+    address: str | None = Field(default=None, min_length=1)
+    city: str | None = Field(default=None, min_length=1, max_length=100)
+    country_code: str | None = Field(default=None, min_length=2, max_length=2)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    timezone: str | None = Field(default=None, max_length=64)
+    phone: str | None = Field(default=None, max_length=20)
     is_active: bool | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def check_timezone(cls, value):
+        return validate_timezone_name(value)
 
 
 class ServiceCreate(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     description: str | None = None
-    duration_minutes: int = Field(gt=0)
-    price_amount: int = Field(ge=0)
+    duration_minutes: int = Field(gt=0, le=1440)
+    price_amount: int = Field(ge=0, le=2_000_000_000)
     currency: str = Field(default="IRR", min_length=3, max_length=3)
 
 
 class ServiceUpdate(BaseModel):
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=2, max_length=150)
     description: str | None = None
-    duration_minutes: int | None = Field(default=None, gt=0)
-    price_amount: int | None = Field(default=None, ge=0)
-    currency: str | None = None
+    duration_minutes: int | None = Field(default=None, gt=0, le=1440)
+    price_amount: int | None = Field(default=None, ge=0, le=2_000_000_000)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
     is_active: bool | None = None
 
 
 class EmployeeCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
-    phone: str | None = None
-    job_title: str | None = None
+    phone: str | None = Field(default=None, max_length=20)
+    job_title: str | None = Field(default=None, max_length=100)
 
 
 class EmployeeUpdate(BaseModel):
-    full_name: str | None = None
-    phone: str | None = None
-    job_title: str | None = None
+    full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    phone: str | None = Field(default=None, max_length=20)
+    job_title: str | None = Field(default=None, max_length=100)
     is_active: bool | None = None
 
 
@@ -178,12 +224,107 @@ class EmployeeHoursCreate(BaseModel):
     end_time: time
 
 
+class WorkingHoursItem(BaseModel):
+    weekday: int = Field(ge=0, le=6)
+    start_time: time
+    end_time: time
+
+
+class BranchHoursReplace(BaseModel):
+    hours: list[WorkingHoursItem] = Field(max_length=70)
+
+
+class EmployeeHoursReplace(BaseModel):
+    branch_id: uuid.UUID
+    hours: list[WorkingHoursItem] = Field(max_length=70)
+
+
 class TimeOffCreate(BaseModel):
     employee_id: uuid.UUID
     branch_id: uuid.UUID | None = None
     starts_at: datetime
     ends_at: datetime
-    reason: str | None = None
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class EmployeeIdsPayload(BaseModel):
+    employee_ids: list[uuid.UUID] = Field(max_length=500)
+
+
+class BranchIdsPayload(BaseModel):
+    branch_ids: list[uuid.UUID] = Field(max_length=200)
+
+
+class ServiceIdsPayload(BaseModel):
+    service_ids: list[uuid.UUID] = Field(max_length=500)
+
+
+def validate_hours_items(items: list[WorkingHoursItem]) -> None:
+    """Each interval must be valid, and intervals of one day must not overlap."""
+    by_day = defaultdict(list)
+
+    for item in items:
+        if item.end_time <= item.start_time:
+            raise HTTPException(
+                status_code=422,
+                detail="End time must be after start time",
+            )
+        by_day[item.weekday].append(item)
+
+    for day_items in by_day.values():
+        day_items.sort(key=lambda i: i.start_time)
+
+        for first, second in zip(day_items, day_items[1:]):
+            if second.start_time < first.end_time:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Working hours of the same day must not overlap",
+                )
+
+
+def ensure_no_overlap(db, model, scope, weekday, start_time, end_time):
+    clash = db.scalar(
+        select(model.id)
+        .where(
+            *scope,
+            model.weekday == weekday,
+            model.start_time < end_time,
+            model.end_time > start_time,
+        )
+        .limit(1)
+    )
+
+    if clash:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "These hours overlap existing hours for the same day. "
+                "Delete them first, or use PUT to replace all hours at once."
+            ),
+        )
+
+
+def verify_all_owned(db, model, ids, business_id) -> set:
+    """All ids must exist and belong to this business."""
+    unique_ids = set(ids)
+
+    if not unique_ids:
+        return unique_ids
+
+    owned = db.scalar(
+        select(func.count(model.id)).where(
+            model.id.in_(unique_ids),
+            model.business_id == business_id,
+        )
+    )
+
+    if owned != len(unique_ids):
+        raise HTTPException(
+            status_code=404,
+            detail="Resource not found",
+        )
+
+    return unique_ids
 
 
 # =========================================================
@@ -219,7 +360,7 @@ def update_business_profile(
 ):
     business = get_business(db, user)
 
-    updates = data.model_dump(exclude_unset=True)
+    updates = clean_updates(data, {"name"})
 
     for key, value in updates.items():
         setattr(business, key, value)
@@ -325,7 +466,10 @@ def update_branch(
         business.id,
     )
 
-    updates = data.model_dump(exclude_unset=True)
+    updates = clean_updates(
+        data,
+        {"name", "address", "city", "country_code", "timezone", "is_active"},
+    )
 
     if updates.get("slug") is None:
         updates.pop("slug", None)
@@ -442,7 +586,10 @@ def update_service(
         business.id,
     )
 
-    updates = data.model_dump(exclude_unset=True)
+    updates = clean_updates(
+        data,
+        {"name", "duration_minutes", "price_amount", "currency", "is_active"},
+    )
 
     for key, value in updates.items():
         setattr(service, key, value)
@@ -547,7 +694,7 @@ def update_employee(
         business.id,
     )
 
-    updates = data.model_dump(exclude_unset=True)
+    updates = clean_updates(data, {"full_name", "is_active"})
 
     for key, value in updates.items():
         setattr(employee, key, value)
@@ -697,6 +844,15 @@ def create_branch_hours(
             detail="End time must be after start time",
         )
 
+    ensure_no_overlap(
+        db,
+        BranchWorkingHours,
+        [BranchWorkingHours.branch_id == branch_id],
+        data.weekday,
+        data.start_time,
+        data.end_time,
+    )
+
     hours = BranchWorkingHours(
         branch_id=branch_id,
         **data.model_dump(),
@@ -717,6 +873,49 @@ def create_branch_hours(
     return {
         "id": str(hours.id),
         "message": "Working hours created",
+    }
+
+
+@router.put("/branches/{branch_id}/working-hours")
+def replace_branch_hours(
+    branch_id: uuid.UUID,
+    data: BranchHoursReplace,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Replace ALL working hours of the branch in one atomic step."""
+    business = get_business(db, user)
+
+    verify_business_resource(
+        db,
+        Branch,
+        branch_id,
+        business.id,
+    )
+
+    validate_hours_items(data.hours)
+
+    db.execute(
+        delete(BranchWorkingHours).where(
+            BranchWorkingHours.branch_id == branch_id
+        )
+    )
+
+    db.add_all(
+        BranchWorkingHours(
+            branch_id=branch_id,
+            weekday=item.weekday,
+            start_time=item.start_time,
+            end_time=item.end_time,
+        )
+        for item in data.hours
+    )
+
+    db.commit()
+
+    return {
+        "message": "Working hours saved",
+        "count": len(data.hours),
     }
 
 
@@ -829,6 +1028,18 @@ def create_employee_hours(
             detail="End time must be after start time",
         )
 
+    ensure_no_overlap(
+        db,
+        EmployeeWorkingHours,
+        [
+            EmployeeWorkingHours.employee_id == employee_id,
+            EmployeeWorkingHours.branch_id == data.branch_id,
+        ],
+        data.weekday,
+        data.start_time,
+        data.end_time,
+    )
+
     hours = EmployeeWorkingHours(
         employee_id=employee_id,
         **data.model_dump(),
@@ -849,6 +1060,58 @@ def create_employee_hours(
     return {
         "id": str(hours.id),
         "message": "Employee working hours created",
+    }
+
+
+@router.put("/employees/{employee_id}/working-hours")
+def replace_employee_hours(
+    employee_id: uuid.UUID,
+    data: EmployeeHoursReplace,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Replace ALL of an employee's working hours at one branch."""
+    business = get_business(db, user)
+
+    verify_business_resource(
+        db,
+        Employee,
+        employee_id,
+        business.id,
+    )
+
+    verify_business_resource(
+        db,
+        Branch,
+        data.branch_id,
+        business.id,
+    )
+
+    validate_hours_items(data.hours)
+
+    db.execute(
+        delete(EmployeeWorkingHours).where(
+            EmployeeWorkingHours.employee_id == employee_id,
+            EmployeeWorkingHours.branch_id == data.branch_id,
+        )
+    )
+
+    db.add_all(
+        EmployeeWorkingHours(
+            employee_id=employee_id,
+            branch_id=data.branch_id,
+            weekday=item.weekday,
+            start_time=item.start_time,
+            end_time=item.end_time,
+        )
+        for item in data.hours
+    )
+
+    db.commit()
+
+    return {
+        "message": "Employee working hours saved",
+        "count": len(data.hours),
     }
 
 
@@ -994,3 +1257,144 @@ def delete_time_off(
     return {
         "message": "Time off deleted successfully",
     }
+
+
+# =========================================================
+# ASSIGNMENTS (who performs which service, and where)
+#
+# An EMPTY list means "no restriction":
+#   * service with no employees  -> any active employee can perform it
+#   * employee with no branches  -> works at every branch
+#   * branch with no services    -> offers every service
+# =========================================================
+
+@router.get("/services/{service_id}/employees")
+def get_service_employees(
+    service_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    business = get_business(db, user)
+
+    verify_business_resource(db, Service, service_id, business.id)
+
+    ids = db.scalars(
+        select(EmployeeService.employee_id).where(
+            EmployeeService.service_id == service_id
+        )
+    ).all()
+
+    return {"employee_ids": [str(i) for i in ids]}
+
+
+@router.put("/services/{service_id}/employees")
+def set_service_employees(
+    service_id: uuid.UUID,
+    data: EmployeeIdsPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    business = get_business(db, user)
+
+    verify_business_resource(db, Service, service_id, business.id)
+
+    employee_ids = verify_all_owned(db, Employee, data.employee_ids, business.id)
+
+    db.execute(
+        delete(EmployeeService).where(EmployeeService.service_id == service_id)
+    )
+    db.add_all(
+        EmployeeService(employee_id=i, service_id=service_id)
+        for i in employee_ids
+    )
+    db.commit()
+
+    return {"message": "Service employees saved", "count": len(employee_ids)}
+
+
+@router.get("/employees/{employee_id}/branches")
+def get_employee_branches(
+    employee_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    business = get_business(db, user)
+
+    verify_business_resource(db, Employee, employee_id, business.id)
+
+    ids = db.scalars(
+        select(EmployeeBranch.branch_id).where(
+            EmployeeBranch.employee_id == employee_id
+        )
+    ).all()
+
+    return {"branch_ids": [str(i) for i in ids]}
+
+
+@router.put("/employees/{employee_id}/branches")
+def set_employee_branches(
+    employee_id: uuid.UUID,
+    data: BranchIdsPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    business = get_business(db, user)
+
+    verify_business_resource(db, Employee, employee_id, business.id)
+
+    branch_ids = verify_all_owned(db, Branch, data.branch_ids, business.id)
+
+    db.execute(
+        delete(EmployeeBranch).where(EmployeeBranch.employee_id == employee_id)
+    )
+    db.add_all(
+        EmployeeBranch(employee_id=employee_id, branch_id=i)
+        for i in branch_ids
+    )
+    db.commit()
+
+    return {"message": "Employee branches saved", "count": len(branch_ids)}
+
+
+@router.get("/branches/{branch_id}/services")
+def get_branch_services(
+    branch_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    business = get_business(db, user)
+
+    verify_business_resource(db, Branch, branch_id, business.id)
+
+    ids = db.scalars(
+        select(BranchService.service_id).where(
+            BranchService.branch_id == branch_id
+        )
+    ).all()
+
+    return {"service_ids": [str(i) for i in ids]}
+
+
+@router.put("/branches/{branch_id}/services")
+def set_branch_services(
+    branch_id: uuid.UUID,
+    data: ServiceIdsPayload,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    business = get_business(db, user)
+
+    verify_business_resource(db, Branch, branch_id, business.id)
+
+    service_ids = verify_all_owned(db, Service, data.service_ids, business.id)
+
+    db.execute(
+        delete(BranchService).where(BranchService.branch_id == branch_id)
+    )
+    db.add_all(
+        BranchService(branch_id=branch_id, service_id=i)
+        for i in service_ids
+    )
+    db.commit()
+
+    return {"message": "Branch services saved", "count": len(service_ids)}

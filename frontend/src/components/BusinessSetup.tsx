@@ -1,4 +1,5 @@
 ﻿
+import { API_BASE } from "../config";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   ArrowRight, ArrowLeft, Building2, MapPin, Phone, Globe, Mail,
@@ -46,8 +47,7 @@ type WorkingHour = {
   end_time: string;
 };
 
-const API =
-  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api";
+const API = API_BASE;
 
 const weekdays = [
   "شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه",
@@ -354,22 +354,27 @@ export default function BusinessSetup({ onComplete, onLogout }: Props) {
         throw new Error("ابتدا یک شعبه انتخاب کن.");
       }
 
-      for (const h of hours) {
-        if (!h.start_time || !h.end_time) continue;
+      const filled = hours.filter(h => h.start_time && h.end_time);
+
+      for (const h of filled) {
         if (h.start_time >= h.end_time) {
           throw new Error(`ساعت پایان ${weekdays[h.weekday]} باید بعد از شروع باشد.`);
         }
+      }
 
-        await request(
-          `/business/branches/${selectedBranch}/working-hours`,
-          "POST",
-          {
+      // One atomic PUT that replaces all hours of the branch (re-saving no
+      // longer creates duplicate rows).
+      await request(
+        `/business/branches/${selectedBranch}/working-hours`,
+        "PUT",
+        {
+          hours: filled.map(h => ({
             weekday: h.weekday,
             start_time: h.start_time,
             end_time: h.end_time
-          }
-        );
-      }
+          }))
+        }
+      );
 
       notifySuccess("ساعات کاری ثبت شد. راه‌اندازی کسب‌وکار تکمیل شد.");
       setTimeout(onComplete, 500);

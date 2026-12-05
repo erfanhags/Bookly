@@ -1,4 +1,5 @@
 
+import logging
 from datetime import date
 from uuid import UUID
 
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.modules.bookings.availability import get_available_slots
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/bookings",
@@ -54,6 +57,7 @@ def available_slots(
         )
 
     except Exception:
+        logger.exception("Availability lookup failed")
         raise HTTPException(
             status_code=500,
             detail="Could not retrieve available booking slots",

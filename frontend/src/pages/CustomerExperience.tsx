@@ -1,11 +1,12 @@
-﻿import { useEffect, useMemo, useState, type FormEvent } from "react";
+﻿import { API_ORIGIN } from "../config";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Search, MapPin, Clock, CalendarDays, ArrowRight,
   Building2, UserRound, CheckCircle2, RefreshCw
 } from "lucide-react";
 import "./CustomerExperience.css";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+const API_URL = API_ORIGIN;
 
 type Branch = {
   id: string;

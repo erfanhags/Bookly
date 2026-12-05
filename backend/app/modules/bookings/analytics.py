@@ -1,4 +1,4 @@
-﻿
+
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -177,9 +177,14 @@ def get_business_analytics(
         )
     )
 
+    # Group by the business's LOCAL calendar day. func.date(timestamptz) alone
+    # uses the database session timezone (UTC), which pushed evening bookings
+    # in Asia/Tehran onto the next day.
+    local_day = func.date(func.timezone(str(tz), BookingItem.starts_at))
+
     daily_rows = db.execute(
         select(
-            func.date(BookingItem.starts_at),
+            local_day,
             func.coalesce(func.sum(BookingItem.price_amount), 0),
         )
         .join(Booking, Booking.id == BookingItem.booking_id)
@@ -189,8 +194,8 @@ def get_business_analytics(
             BookingItem.starts_at >= start_at,
             BookingItem.starts_at < end_at,
         )
-        .group_by(func.date(BookingItem.starts_at))
-        .order_by(func.date(BookingItem.starts_at))
+        .group_by(local_day)
+        .order_by(local_day)
     ).all()
 
     daily_revenue = [

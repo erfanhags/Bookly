@@ -1,4 +1,3 @@
-﻿import os
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 from uuid import UUID
@@ -8,22 +7,25 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.modules.notifications.service import create_notification
+
+from app.core.config import settings
 from app.core.database import get_db
 from app.modules.auth.routes import get_current_user
-from app.modules.users.models import User
 from app.modules.bookings.models import Booking
+from app.modules.notifications.service import create_notification
 from app.modules.payments.models import Payment
+from app.modules.payments.providers.base import PaymentRequest
+from app.modules.payments.providers.zibal import (
+    ZibalGateway,
+    ZibalError,
+)
 from app.modules.payments.schemas import (
     PaymentCreate,
     PaymentResponse,
     PaymentStartResponse,
     PaymentListItem,
 )
-from app.modules.payments.providers.zibal import (
-    ZibalGateway,
-    ZibalError,
-)
+from app.modules.users.models import User
 
 
 router = APIRouter(
@@ -33,10 +35,7 @@ router = APIRouter(
 
 
 def frontend_result_url(result: str, booking_id: UUID) -> str:
-    base_url = os.getenv(
-        "BOOKLY_FRONTEND_URL",
-        "http://localhost:5173/payment/result",
-    )
+    base_url = settings.bookly_frontend_url
 
     query = urlencode({
         "status": result,
@@ -57,10 +56,7 @@ def create_payment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    callback_url = os.getenv(
-        "BOOKLY_PAYMENT_CALLBACK_URL",
-        "",
-    ).strip()
+    callback_url = settings.bookly_payment_callback_url.strip()
 
     if not callback_url.startswith("https://"):
         raise HTTPException(
@@ -68,11 +64,15 @@ def create_payment(
             detail="A public HTTPS payment callback URL is required",
         )
 
+    # Lock the booking row so two concurrent requests for the same booking
+    # cannot both create a payment.
     booking = db.scalar(
-        select(Booking).where(
+        select(Booking)
+        .where(
             Booking.id == payload.booking_id,
             Booking.customer_user_id == current_user.id,
         )
+        .with_for_update()
     )
 
     if not booking:
@@ -88,15 +88,11 @@ def create_payment(
         )
 
     if booking.payment_status == "paid":
-            if booking.customer_user_id:
-                 create_notification(
-            db=db,
-            user_id=booking.customer_user_id,
-            title="پرداخت موفق",
-            message=f"پرداخت رزرو {booking.booking_code} با موفقیت تأیید شد.",
-            notification_type="payment_success",
-            booking_id=booking.id,
+        raise HTTPException(
+            status_code=409,
+            detail="This booking is already paid",
         )
+
     existing = db.scalar(
         select(Payment).where(
             Payment.idempotency_key == payload.idempotency_key
@@ -181,10 +177,7 @@ def create_payment(
 
     try:
         session = gateway.create_payment(
-            request=__import__(
-                "app.modules.payments.providers.base",
-                fromlist=["PaymentRequest"],
-            ).PaymentRequest(
+            request=PaymentRequest(
                 amount=payment.amount,
                 description=f"Bookly booking {booking.booking_code}",
                 callback_url=callback_url,
@@ -234,11 +227,16 @@ def zibal_callback(
     success: str = Query(default="0"),
     db: Session = Depends(get_db),
 ):
+    # FOR UPDATE: if the gateway calls back twice (retry / user refresh), the
+    # second request waits here, then sees the final status and cannot turn a
+    # successful payment into a failed one.
     payment = db.scalar(
-        select(Payment).where(
+        select(Payment)
+        .where(
             Payment.authority == str(track_id),
             Payment.provider == "zibal",
         )
+        .with_for_update()
     )
 
     if not payment:
@@ -281,6 +279,8 @@ def zibal_callback(
             amount=payment.amount,
         )
     except ZibalError:
+        # Leave the payment pending: the callback can be retried.
+        db.rollback()
         return RedirectResponse(
             frontend_result_url("pending", payment.booking_id),
             status_code=303,
@@ -304,10 +304,6 @@ def zibal_callback(
             status_code=303,
         )
 
-    payment.status = "succeeded"
-    payment.provider_reference = verification.reference_id
-    payment.paid_at = datetime.now(timezone.utc)
-
     booking = db.get(Booking, payment.booking_id)
 
     if not booking:
@@ -317,7 +313,23 @@ def zibal_callback(
             detail="Booking not found",
         )
 
+    payment.status = "succeeded"
+    payment.provider_reference = verification.reference_id
+    payment.paid_at = datetime.now(timezone.utc)
+
     booking.payment_status = "paid"
+
+    # Notify the customer here (on confirmed payment), in the same
+    # transaction as the status change.
+    if booking.customer_user_id:
+        create_notification(
+            db=db,
+            user_id=booking.customer_user_id,
+            title="پرداخت موفق",
+            message=f"پرداخت رزرو {booking.booking_code} با موفقیت تأیید شد.",
+            notification_type="payment_success",
+            booking_id=booking.id,
+        )
 
     db.commit()
 

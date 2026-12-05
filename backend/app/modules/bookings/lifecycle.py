@@ -1,7 +1,7 @@
 ﻿from datetime import datetime, timezone
 from uuid import UUID
 from secrets import token_hex
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -20,6 +20,7 @@ from app.modules.services.models import Service
 from app.modules.employees.models import Employee
 from app.modules.bookings.models import Booking, BookingItem
 from app.modules.bookings.availability import get_available_slots
+from app.modules.bookings.expiry import expire_stale_bookings
 
 router = APIRouter(tags=["Booking Management"])
 bearer = HTTPBearer()
@@ -123,19 +124,26 @@ def create_booking(
     ):
         raise HTTPException(404, "Employee not found or inactive")
 
-    local_date = data.starts_at.astimezone(
-        ZoneInfo(branch.timezone or "Asia/Tehran")
-    ).date()
+    try:
+        branch_tz = ZoneInfo(branch.timezone or "Asia/Tehran")
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(400, "This branch has an invalid timezone")
+
+    local_date = data.starts_at.astimezone(branch_tz).date()
 
     requested_start = data.starts_at.astimezone(timezone.utc)
 
-    slots = get_available_slots(
-        db=db,
-        branch_id=branch.id,
-        service_id=service.id,
-        target_date=local_date,
-        employee_id=employee.id,
-    )
+    try:
+        slots = get_available_slots(
+            db=db,
+            branch_id=branch.id,
+            service_id=service.id,
+            target_date=local_date,
+            employee_id=employee.id,
+        )
+    except ValueError as exc:
+        # e.g. business not active, service not offered at this branch
+        raise HTTPException(400, str(exc))
 
     selected = next(
         (
@@ -210,6 +218,8 @@ def my_bookings(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
+    expire_stale_bookings(db)
+
     rows = db.execute(
         select(Booking, BookingItem)
         .join(BookingItem, BookingItem.booking_id == Booking.id)
@@ -230,6 +240,8 @@ def business_bookings(
     user: User = Depends(current_user),
 ):
     business = require_business(db, user)
+
+    expire_stale_bookings(db)
 
     query = (
         select(Booking, BookingItem)

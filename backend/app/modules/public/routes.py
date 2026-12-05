@@ -1,4 +1,5 @@
-﻿from typing import Any
+from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
@@ -8,6 +9,10 @@ from app.core.database import get_db
 from app.modules.businesses.models import Business
 from app.modules.branches.models import Branch
 from app.modules.services.models import Service
+from app.modules.bookings.availability import (
+    get_eligible_employees,
+    service_is_offered_at_branch,
+)
 from app.modules.employees.models import Employee
 
 router = APIRouter(prefix="/api/public", tags=["Public"])
@@ -15,6 +20,17 @@ router = APIRouter(prefix="/api/public", tags=["Public"])
 
 def value(obj: Any, key: str, default=None):
     return getattr(obj, key, default)
+
+
+def like_pattern(text: str) -> str:
+    """Escape LIKE wildcards so a search for '%' or '_' matches literally."""
+    escaped = (
+        text.strip()
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+    return f"%{escaped}%"
 
 
 def business_data(business: Business, branches: list, services: list):
@@ -59,8 +75,8 @@ def business_data(business: Business, branches: list, services: list):
 @router.get("/businesses")
 def list_businesses(
     q: str | None = Query(default=None, max_length=100),
-    city: str | None = None,
-    category_id: str | None = None,
+    city: str | None = Query(default=None, max_length=100),
+    category_id: UUID | None = None,
     db: Session = Depends(get_db),
 ):
     statement = select(Business)
@@ -69,11 +85,11 @@ def list_businesses(
         statement = statement.where(Business.status == "active")
 
     if q:
-        search = f"%{q.strip()}%"
-        conditions = [Business.name.ilike(search)]
+        search = like_pattern(q)
+        conditions = [Business.name.ilike(search, escape="\\")]
 
         if hasattr(Business, "description"):
-            conditions.append(Business.description.ilike(search))
+            conditions.append(Business.description.ilike(search, escape="\\"))
 
         statement = statement.where(or_(*conditions))
 
@@ -93,7 +109,9 @@ def list_businesses(
             branch_query = branch_query.where(Branch.is_active.is_(True))
 
         if city:
-            branch_query = branch_query.where(Branch.city.ilike(f"%{city}%"))
+            branch_query = branch_query.where(
+                Branch.city.ilike(like_pattern(city), escape="\\")
+            )
 
         branches = db.scalars(branch_query).all()
 
@@ -116,7 +134,7 @@ def list_businesses(
 
 @router.get("/businesses/{business_id}")
 def get_business(
-    business_id: str,
+    business_id: UUID,
     db: Session = Depends(get_db),
 ):
     business = db.scalar(
@@ -152,22 +170,42 @@ def get_business(
 
 @router.get("/branches/{branch_id}/employees")
 def list_branch_employees(
-    branch_id: str,
+    branch_id: UUID,
+    service_id: UUID | None = None,
     db: Session = Depends(get_db),
 ):
     branch = db.get(Branch, branch_id)
 
-    if not branch:
+    if not branch or not branch.is_active:
         raise HTTPException(status_code=404, detail="Branch not found")
 
-    employees_query = select(Employee).where(
-        Employee.business_id == branch.business_id
-    )
+    business = db.get(Business, branch.business_id)
 
-    if hasattr(Employee, "is_active"):
-        employees_query = employees_query.where(Employee.is_active.is_(True))
+    if not business or business.status != "active":
+        raise HTTPException(status_code=404, detail="Branch not found")
 
-    employees = db.scalars(employees_query).all()
+    if service_id:
+        service = db.get(Service, service_id)
+
+        if (
+            not service
+            or not service.is_active
+            or service.business_id != branch.business_id
+            or not service_is_offered_at_branch(db, branch, service)
+        ):
+            raise HTTPException(status_code=404, detail="Service not found")
+
+        # Only employees who can really perform this service at this branch.
+        employees = get_eligible_employees(db, branch, service)
+    else:
+        employees = db.scalars(
+            select(Employee)
+            .where(
+                Employee.business_id == branch.business_id,
+                Employee.is_active.is_(True),
+            )
+            .order_by(Employee.full_name)
+        ).all()
 
     return {
         "items": [

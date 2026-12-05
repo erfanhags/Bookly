@@ -1,7 +1,6 @@
-﻿import os
-from dataclasses import dataclass
-
 import httpx
+
+from app.core.config import settings
 
 from app.modules.payments.providers.base import (
     PaymentRequest,
@@ -19,7 +18,7 @@ class ZibalGateway:
     BASE_URL = "https://gateway.zibal.ir"
 
     def __init__(self):
-        self.merchant = os.getenv("ZIBAL_MERCHANT", "").strip()
+        self.merchant = settings.zibal_merchant.strip()
 
         if not self.merchant:
             raise ZibalError("ZIBAL_MERCHANT is not configured")

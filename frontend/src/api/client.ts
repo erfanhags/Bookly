@@ -1,5 +1,5 @@
-
-const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+import { API_ORIGIN } from "../config";
+const API_URL = API_ORIGIN;
 
 export function getToken() {
   return localStorage.getItem("bookly_access_token");
@@ -53,10 +53,11 @@ export async function api<T = any>(
   return data as T;
 }
 
-export async function login(email: string, password: string) {
+// `identifier` is an email address or a phone number (what the API expects).
+export async function login(identifier: string, password: string) {
   const result = await api<any>("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ identifier, password }),
   });
 
   const token =

@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     CheckConstraint,
     Index,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,6 +35,15 @@ class BranchWorkingHours(Base):
             "branch_id",
             "weekday"
         ),
+        # Several non-overlapping intervals per day are allowed (split shifts),
+        # but the exact same interval cannot be stored twice.
+        UniqueConstraint(
+            "branch_id",
+            "weekday",
+            "start_time",
+            "end_time",
+            name="uq_branch_hours_interval"
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -46,7 +56,8 @@ class BranchWorkingHours(Base):
         nullable=False
     )
 
-    # Monday = 0, Sunday = 6
+    # Saturday = 0 ... Thursday = 5, Friday = 6 (same as the frontend).
+    # Convert from a date with app.modules.bookings.availability.to_app_weekday().
     weekday: Mapped[int] = mapped_column(
         Integer,
         nullable=False
@@ -80,6 +91,14 @@ class EmployeeWorkingHours(Base):
             "employee_id",
             "branch_id",
             "weekday"
+        ),
+        UniqueConstraint(
+            "employee_id",
+            "branch_id",
+            "weekday",
+            "start_time",
+            "end_time",
+            name="uq_employee_hours_interval"
         ),
     )
 

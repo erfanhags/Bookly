@@ -8,7 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from jwt.exceptions import InvalidTokenError
 
+from app.core.config import settings
 from app.core.database import get_db
+from app.core.rate_limit import login_limiter, register_limiter
 from app.modules.users.models import User
 from app.modules.businesses.models import Business
 from app.modules.memberships.models import BusinessMembership
@@ -25,6 +27,7 @@ from app.modules.auth.security import (
     verify_password,
     create_access_token,
     decode_access_token,
+    verify_dummy_password,
 )
 
 
@@ -72,6 +75,7 @@ def create_business_slug(name: str) -> str:
 def register(
     data: RegisterRequest,
     db: Session = Depends(get_db),
+    _: None = Depends(register_limiter),
 ):
     # Check that the user provided at least one contact method.
     conditions = []
@@ -132,7 +136,9 @@ def register(
                 description=data.business_description,
                 contact_email=user.email,
                 contact_phone=user.phone,
-                status="pending",
+                # BUSINESS_AUTO_APPROVE=false keeps new businesses hidden
+                # until an admin sets status = 'active'.
+                status="active" if settings.business_auto_approve else "pending",
             )
 
             db.add(business)
@@ -180,6 +186,7 @@ def register(
 def login(
     data: LoginRequest,
     db: Session = Depends(get_db),
+    _: None = Depends(login_limiter),
 ):
     identifier = data.identifier.strip()
 
@@ -191,6 +198,11 @@ def login(
             )
         )
     )
+
+    if not user:
+        # Same work as a real check, so timing does not reveal which
+        # accounts exist.
+        verify_dummy_password(data.password)
 
     if not user or not verify_password(
         data.password,

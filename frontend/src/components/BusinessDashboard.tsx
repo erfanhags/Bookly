@@ -1,4 +1,5 @@
 ﻿
+import { API_BASE } from "../config";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   LayoutDashboard, CalendarDays, MapPin, Scissors, Users, Clock,
@@ -8,7 +9,7 @@ import {
 } from "lucide-react";
 import "./BusinessDashboard.css";
 
-const API = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api";
+const API = API_BASE;
 
 type Tab =
   | "overview"
@@ -381,13 +382,17 @@ export default function BusinessDashboard({
     e.preventDefault();
     setLoading(true);
     try {
-      for (const h of hours) {
-        await api(`/business/branches/${selectedBranch}/working-hours`, "POST", {
-          weekday: h.weekday,
-          start_time: h.start_time,
-          end_time: h.end_time
-        });
-      }
+      // One atomic PUT that replaces all hours of the branch. (The old code
+      // POSTed every row on each save, which created duplicates.)
+      await api(`/business/branches/${selectedBranch}/working-hours`, "PUT", {
+        hours: hours
+          .filter(h => h.start_time && h.end_time)
+          .map(h => ({
+            weekday: Number(h.weekday),
+            start_time: h.start_time,
+            end_time: h.end_time
+          }))
+      });
       await loadHours(selectedBranch);
       notify("ساعات کاری ذخیره شد.");
     } catch (e) {
